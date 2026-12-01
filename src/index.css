@@ -90,9 +90,9 @@
  */
 .deck {
   --accent: 240 182 111; /* warm amber, same family as the cat */
-  --w: min(46vw, 440px);
-  --h: 52px; /* front height */
-  --d: 50px; /* depth */
+  --w: min(52vw, 500px);
+  --h: 60px; /* front height */
+  --d: 58px; /* depth */
   position: fixed;
   inset-inline: 0;
   bottom: 13px;
@@ -199,7 +199,7 @@
   box-shadow: 0 0 10px rgb(var(--accent) / 0.9), 0 0 22px rgb(var(--accent) / 0.5);
 }
 .deck .front b {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
@@ -237,8 +237,5 @@
 }
 
 @media (max-width: 560px) {
-  .deck { --h: 39px; --d: 28px; bottom: 19px; }
-  .deck .top span { font-size: 4px; letter-spacing: 0.5em; }
-  .deck .front b { font-size: 7.5px; }
-  .deck .front i { display: none; }
+  .deck { --w: min(92vw, 500px); bottom: 19px; }
 }

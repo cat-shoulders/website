@@ -30,7 +30,7 @@ const EXTRA_BASE = RAMP.length + FILL.length;
 const idx = (ch: string) => EXTRA_BASE + EXTRA.indexOf(ch);
 
 const SPEED = 0.44; // world units per second along the path (matches the stride, so feet do not slide)
-const TURN_RATE = 2.2; // largest heading change in radians per second, so the cat turns smoothly at the ends of the path
+const TURN_RATE = 10; // largest heading change in radians per second, so the cat turns smoothly at the ends of the path
 const CAT_LENGTH = 0.7; // longest side of the cat, in world units
 const CAM_DISTANCE = 4.4; // camera distance from the scene centre; smaller is closer
 
@@ -516,10 +516,10 @@ const AsciiCat = () => {
       // The fit (scale, facing, and floor offset) is baked into public/cat/scene.gltf.
       const model = catGltf.scene;
       cat.add(model);
-      walkX = desk.center.x + desk.halfX * 0.075;
-      walkZ = desk.center.z + desk.halfZ * 0.8;
+      walkX = desk.center.x + desk.halfX * 0.12;
+      walkZ = desk.center.z + desk.halfZ * 0.76;
       cat.position.set(walkX, desk.top, walkZ);
-      pathA = desk.halfX * 0.625;
+      pathA = desk.halfX * 0.82;
       pathB = desk.halfZ * 0.15;
       model.traverse((child) => {
         const mesh = child as THREE.SkinnedMesh;
