@@ -629,7 +629,6 @@ const AsciiCat = () => {
     const mouseZoom = { start: -1e9, focus: new THREE.Vector3() };
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
-    const scenePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
     let lastMove = { x: 0, y: 0, at: 0 };
     const onMove = (e: PointerEvent) => {
       const now = performance.now();
@@ -642,11 +641,12 @@ const AsciiCat = () => {
       if (speed > FAST_MOVE) {
         ndc.set(pointer.x, -pointer.y);
         raycaster.setFromCamera(ndc, camera);
-        if (raycaster.ray.intersectPlane(scenePlane, mouseZoom.focus)) {
-          mouseZoom.focus.x = THREE.MathUtils.clamp(mouseZoom.focus.x, -1.4, 1.4);
-          mouseZoom.focus.z = THREE.MathUtils.clamp(mouseZoom.focus.z, -1, 1);
-          mouseZoom.start = (now - t0) / 1000;
-        }
+        // a point along the ray at the scene's distance: works for every part of the screen, top and bottom included
+        raycaster.ray.at(CAM_DISTANCE, mouseZoom.focus);
+        mouseZoom.focus.x = THREE.MathUtils.clamp(mouseZoom.focus.x, -1.4, 1.4);
+        mouseZoom.focus.y = THREE.MathUtils.clamp(mouseZoom.focus.y, 0.3, 1.4);
+        mouseZoom.focus.z = THREE.MathUtils.clamp(mouseZoom.focus.z, -1, 1);
+        mouseZoom.start = (now - t0) / 1000;
       }
     };
     if (!reduceMotion) window.addEventListener("pointermove", onMove);
