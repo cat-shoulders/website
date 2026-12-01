@@ -293,6 +293,8 @@ const ASCII_FRAG = /* glsl */ `
         // outline of this object
         glyph = lineGlyph(vec2(same(r, k) - same(l, k), same(u, k) - same(d, k)));
         ink = clamp(c.rgb * ENV_GAIN * 1.4 + .06, 0., 1.);
+        // soft, broken line: drop about 12% of outline cells, as ASCII Lab does
+        if (hash(cell * 2.3 + 11.) < .12) glyph = -1.;
       } else if (length(gl) > ENV_EDGE) {
         glyph = lineGlyph(gl);
         ink = clamp(c.rgb * ENV_GAIN * 1.3 + .05, 0., 1.);
@@ -314,7 +316,18 @@ const ASCII_FRAG = /* glsl */ `
     if (glyph >= 0.) {
       cov = texture2D(tAtlas, vec2((glyph + f.x) / GLYPH_COUNT, f.y)).a;
     }
-    gl_FragColor = vec4(ink * cov, cov);
+    // bloom: bright cells (lamp, screen, window) spill a soft halo onto the cells around them
+    vec3 glow = vec3(0.);
+    for (int j = -2; j <= 2; j++) {
+      for (int i = -2; i <= 2; i++) {
+        vec3 s = cellAt(cell + vec2(float(i), float(j))).rgb;
+        glow += s * smoothstep(.35, .9, lum(s));
+      }
+    }
+    glow *= .35 / 25.;
+    // premultiplied output: rgb <= alpha holds because glow <= its max channel
+    float gmax = max(glow.r, max(glow.g, glow.b));
+    gl_FragColor = vec4(ink * cov + glow, clamp(cov + gmax, 0., 1.));
   }
 `;
 
@@ -348,10 +361,26 @@ const pulse = (t: number, period: number, width: number) => {
 
 type RGB = [number, number, number];
 
+// Every 6 s the camera eases in on a random spot in the scene for 3.2 s, then pulls back out.
+const ZOOM_PERIOD = 6;
+const ZOOM_IN = 3.2;
+const zoomAmount = (t: number) => pulse(t, ZOOM_PERIOD, ZOOM_IN); // 0 = normal view, 1 = fully zoomed
+const zoomFocus = (cycle: number) => {
+  const rnd = (n: number) => {
+    const s = Math.sin(cycle * 12.9898 + n * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  return new THREE.Vector3(-1.2 + 2.4 * rnd(1), 0.4 + 1.0 * rnd(2), -0.6 + 1.2 * rnd(3));
+};
+const ZOOM_STRENGTH = 0.65; // how much closer the camera gets at full zoom
+const FAST_MOVE = 1.2; // pointer speed in px per ms that counts as a fast move
+const MOUSE_ZOOM_LEN = 3; // seconds a fast-move zoom lasts
+
 // ---------------------------------------------------------------- component
 
 const AsciiCat = () => {
   const hostRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
 
   // The character grid depends on the window size, so rebuild the scene when it changes.
@@ -381,8 +410,8 @@ const AsciiCat = () => {
     const width = vp.w;
     const height = vp.h;
     const aspect = width / height;
-    // About 380 columns on a desktop and fewer on a phone. Cells keep a 2:3 shape.
-    const cellW = width < 700 ? 4.5 : Math.max(4, width / 380);
+    // Small glyphs keep detail: 240 columns on a desktop, 110 on a phone. Cells keep a 2:3 shape.
+    const cellW = width / (width < 700 ? 110 : 240);
     const COLS = Math.round(width / cellW);
     const ROWS = Math.round(height / (cellW * 1.5));
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -596,14 +625,43 @@ const AsciiCat = () => {
 
     // ---- pointer parallax
     const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
+    // a fast move zooms to the point under the pointer, on the scene's middle height
+    const mouseZoom = { start: -1e9, focus: new THREE.Vector3() };
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const scenePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
+    let lastMove = { x: 0, y: 0, at: 0 };
     const onMove = (e: PointerEvent) => {
+      const now = performance.now();
+      const dt = Math.max(1, now - lastMove.at);
+      const speed = Math.hypot(e.clientX - lastMove.x, e.clientY - lastMove.y) / dt;
+      lastMove = { x: e.clientX, y: e.clientY, at: now };
+      if (labelRef.current) labelRef.current.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
       pointer.x = (e.clientX / width) * 2 - 1;
       pointer.y = (e.clientY / height) * 2 - 1;
+      if (speed > FAST_MOVE) {
+        ndc.set(pointer.x, -pointer.y);
+        raycaster.setFromCamera(ndc, camera);
+        if (raycaster.ray.intersectPlane(scenePlane, mouseZoom.focus)) {
+          mouseZoom.focus.x = THREE.MathUtils.clamp(mouseZoom.focus.x, -1.4, 1.4);
+          mouseZoom.focus.z = THREE.MathUtils.clamp(mouseZoom.focus.z, -1, 1);
+          mouseZoom.start = (now - t0) / 1000;
+        }
+      }
     };
     if (!reduceMotion) window.addEventListener("pointermove", onMove);
 
 
     // ---- one frame
+    const zoomState = { zoom: 0, focus: new THREE.Vector3() }; // eased camera zoom and aim point
+    let resetAt = -1e9; // when the user last clicked to reset the zoom
+    // a click on the scene while zoomed goes back to the normal view (links above the scene are not affected)
+    const onClick = (e: MouseEvent) => {
+      if (e.target !== canvas || zoomState.zoom < 0.3) return;
+      resetAt = (performance.now() - t0) / 1000;
+      mouseZoom.start = -1e9;
+    };
+    window.addEventListener("click", onClick);
     let u = 0; // angle along the walking ellipse
     let last = 0;
     function draw(t: number) {
@@ -626,9 +684,22 @@ const AsciiCat = () => {
       // camera swings left and right, rises and sinks, and rolls a little; the pointer pushes it too
       const orbit = THREE.MathUtils.clamp(0.26 * Math.sin(t * 0.16) + pointer.sx * 0.18, -0.4, 0.4);
       const camY = THREE.MathUtils.clamp(1.3 + 0.3 * Math.sin(t * 0.11 + 1.3) - pointer.sy * 0.2, 0.9, 1.8);
-      camera.position.set(CAM_DISTANCE * Math.sin(orbit), camY, CAM_DISTANCE * Math.cos(orbit));
+      // zoom: move the camera closer and aim it at a random spot in the scene
+      // the zoom amount and focus point ease toward their targets, so repeated fast moves glide instead of jumping
+      const mouseOn = t - mouseZoom.start < MOUSE_ZOOM_LEN;
+      const targetZoom = mouseOn ? 1 : t - resetAt < ZOOM_PERIOD ? 0 : zoomAmount(t);
+      const targetFocus = mouseOn ? mouseZoom.focus : zoomFocus(Math.floor(t / ZOOM_PERIOD));
+      const ease = 1 - Math.exp(-dt * 4);
+      zoomState.zoom += (targetZoom - zoomState.zoom) * ease;
+      zoomState.focus.lerp(targetFocus, ease);
+      const zoom = zoomState.zoom;
+      const focus = zoomState.focus;
+      if (labelRef.current) labelRef.current.style.opacity = String(THREE.MathUtils.clamp((zoom - 0.3) / 0.4, 0, 1));
+      const dist = CAM_DISTANCE * (1 - ZOOM_STRENGTH * zoom);
+      camera.position.set(dist * Math.sin(orbit), camY, dist * Math.cos(orbit));
       camera.up.set(0, 1, 0);
-      camera.lookAt(LOOK.set(0.15 * Math.sin(t * 0.13 + 0.5) + cat.position.x * 0.3, 0.75 + 0.08 * Math.sin(t * 0.1), 0.3 + cat.position.z * 0.3));
+      const aim = LOOK.set(0.15 * Math.sin(t * 0.13 + 0.5) + cat.position.x * 0.3, 0.75 + 0.08 * Math.sin(t * 0.1), 0.3 + cat.position.z * 0.3);
+      camera.lookAt(aim.lerp(focus, zoom));
       camera.rotateZ(0.015 * Math.sin(t * 0.12));
 
       camera.updateMatrixWorld();
@@ -663,6 +734,7 @@ const AsciiCat = () => {
       disposed = true;
       cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("click", onClick);
       disposables.forEach((d) => d.dispose());
       atlas.dispose();
       sceneTarget.dispose();
@@ -675,6 +747,13 @@ const AsciiCat = () => {
   return (
     <>
       <div ref={hostRef} className="fixed inset-0" />
+      <div
+        ref={labelRef}
+        aria-hidden
+        className="pointer-events-none fixed left-0 top-0 z-30 select-none font-mono text-[10px] text-gray-300 opacity-0"
+      >
+        Click to reset
+      </div>
       <div className="fixed left-3 top-3 z-20 flex items-center gap-3 rounded bg-black/50 px-2 py-0.5 font-mono text-xs text-gray-400">
         <span aria-hidden className="select-none">
           speed {SPEED.toFixed(2)} &nbsp; cat: "cat animation" by hino, CC-BY-4.0 &nbsp; @catshoulder.dev
