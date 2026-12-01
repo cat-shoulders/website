@@ -84,7 +84,6 @@ jobs:
           manifests: |
             ./k8s/deployment.yaml
             ./k8s/service.yaml
-            ./k8s/cloudflared.yaml
 
       - name: Update deployment image to commit SHA
         run: |
