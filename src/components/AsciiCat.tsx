@@ -374,8 +374,8 @@ const zoomFocus = (cycle: number) => {
   return new THREE.Vector3(-1.2 + 2.4 * rnd(1), 0.4 + 1.0 * rnd(2), -0.6 + 1.2 * rnd(3));
 };
 const ZOOM_STRENGTH = 0.65; // how much closer the camera gets at full zoom
-const FAST_MOVE = 1.2; // pointer speed in px per ms that counts as a fast move
-const MOUSE_ZOOM_LEN = 3; // seconds a fast-move zoom lasts
+const PAN_SPEED = 0.6; // world units per second the zoomed view pans when the pointer is at a screen edge
+const DOUBLE_CLICK_MS = 160; // a single click waits this long, so a double click zooms instead of resetting
 
 // ---------------------------------------------------------------- component
 
@@ -627,28 +627,29 @@ const AsciiCat = () => {
     // ---- pointer parallax
     const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
     // a fast move zooms to the point under the pointer, on the scene's middle height
-    const mouseZoom = { start: -1e9, focus: new THREE.Vector3() };
+    const mouseZoom = { on: false, focus: new THREE.Vector3() };
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
-    let lastMove = { x: 0, y: 0, at: 0 };
+    // keeps the zoom aim over the desk, from its back edge to its front edge
+    const clampFocus = (v: THREE.Vector3) => {
+      const m = desk ? { cx: desk.center.x, cz: desk.center.z, hx: desk.halfX * 1.1, hz: desk.halfZ * 1.1 } : { cx: 0, cz: 0, hx: 1.4, hz: 1 };
+      v.x = THREE.MathUtils.clamp(v.x, m.cx - m.hx, m.cx + m.hx);
+      v.y = THREE.MathUtils.clamp(v.y, 0.3, 1.4);
+      v.z = THREE.MathUtils.clamp(v.z, m.cz - m.hz, m.cz + m.hz);
+    };
+    // zoom in on the point under the pointer; it stays until a single click resets it
+    const zoomAtPointer = (clientX: number, clientY: number) => {
+      ndc.set((clientX / width) * 2 - 1, -((clientY / height) * 2 - 1));
+      raycaster.setFromCamera(ndc, camera);
+      // a point along the ray at the scene's distance: works for every part of the screen, top and bottom included
+      raycaster.ray.at(CAM_DISTANCE, mouseZoom.focus);
+      clampFocus(mouseZoom.focus);
+      mouseZoom.on = true;
+    };
     const onMove = (e: PointerEvent) => {
-      const now = performance.now();
-      const dt = Math.max(1, now - lastMove.at);
-      const speed = Math.hypot(e.clientX - lastMove.x, e.clientY - lastMove.y) / dt;
-      lastMove = { x: e.clientX, y: e.clientY, at: now };
       if (labelRef.current) labelRef.current.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
       pointer.x = (e.clientX / width) * 2 - 1;
       pointer.y = (e.clientY / height) * 2 - 1;
-      if (speed > FAST_MOVE) {
-        ndc.set(pointer.x, -pointer.y);
-        raycaster.setFromCamera(ndc, camera);
-        // a point along the ray at the scene's distance: works for every part of the screen, top and bottom included
-        raycaster.ray.at(CAM_DISTANCE, mouseZoom.focus);
-        mouseZoom.focus.x = THREE.MathUtils.clamp(mouseZoom.focus.x, -1.4, 1.4);
-        mouseZoom.focus.y = THREE.MathUtils.clamp(mouseZoom.focus.y, 0.3, 1.4);
-        mouseZoom.focus.z = THREE.MathUtils.clamp(mouseZoom.focus.z, -1, 1);
-        mouseZoom.start = (now - t0) / 1000;
-      }
     };
     if (!reduceMotion) window.addEventListener("pointermove", onMove);
 
@@ -656,13 +657,25 @@ const AsciiCat = () => {
     // ---- one frame
     const zoomState = { zoom: 0, focus: new THREE.Vector3() }; // eased camera zoom and aim point
     let resetAt = -1e9; // when the user last clicked to reset the zoom
-    // a click on the scene while zoomed goes back to the normal view (links above the scene are not affected)
+    let clickTimer = 0;
+    // a single click on the scene while zoomed goes back to the normal view (links above the scene are not affected)
     const onClick = (e: MouseEvent) => {
-      if (e.target !== canvas || zoomState.zoom < 0.3) return;
-      resetAt = (performance.now() - t0) / 1000;
-      mouseZoom.start = -1e9;
+      if (e.target !== canvas || e.detail > 1) return;
+      clearTimeout(clickTimer);
+      clickTimer = window.setTimeout(() => {
+        if (zoomState.zoom < 0.3) return;
+        resetAt = (performance.now() - t0) / 1000;
+        mouseZoom.on = false;
+      }, DOUBLE_CLICK_MS);
+    };
+    // a double click zooms in on the point under the pointer
+    const onDblClick = (e: MouseEvent) => {
+      if (e.target !== canvas) return;
+      clearTimeout(clickTimer);
+      zoomAtPointer(e.clientX, e.clientY);
     };
     window.addEventListener("click", onClick);
+    window.addEventListener("dblclick", onDblClick);
     let u = 0; // angle along the walking ellipse
     let heading = NaN; // facing direction, eased toward the direction of travel
     let last = 0;
@@ -697,7 +710,14 @@ const AsciiCat = () => {
       const camY = THREE.MathUtils.clamp(1.3 + 0.3 * Math.sin(t * 0.11 + 1.3) - pointer.sy * 0.2, 0.9, 1.8);
       // zoom: move the camera closer and aim it at a random spot in the scene
       // the zoom amount and focus point ease toward their targets, so repeated fast moves glide instead of jumping
-      const mouseOn = t - mouseZoom.start < MOUSE_ZOOM_LEN;
+      const mouseOn = mouseZoom.on;
+      if (mouseOn) {
+        // holding the pointer near a screen edge keeps the zoomed view moving toward that side
+        const edge = (p: number) => THREE.MathUtils.clamp((Math.abs(p) - 0.4) / 0.6, 0, 1) * Math.sign(p);
+        mouseZoom.focus.x += edge(pointer.x) * PAN_SPEED * dt;
+        mouseZoom.focus.z += edge(pointer.y) * PAN_SPEED * dt;
+        clampFocus(mouseZoom.focus);
+      }
       const targetZoom = mouseOn ? 1 : t - resetAt < ZOOM_PERIOD ? 0 : zoomAmount(t);
       const targetFocus = mouseOn ? mouseZoom.focus : zoomFocus(Math.floor(t / ZOOM_PERIOD));
       const ease = 1 - Math.exp(-dt * 4);
@@ -746,6 +766,8 @@ const AsciiCat = () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("click", onClick);
+      window.removeEventListener("dblclick", onDblClick);
+      clearTimeout(clickTimer);
       disposables.forEach((d) => d.dispose());
       atlas.dispose();
       sceneTarget.dispose();
