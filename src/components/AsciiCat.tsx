@@ -32,7 +32,7 @@ const idx = (ch: string) => EXTRA_BASE + EXTRA.indexOf(ch);
 const SPEED = 0.44; // world units per second along the path (matches the stride, so feet do not slide)
 const TURN_RATE = 10; // largest heading change in radians per second, so the cat turns smoothly at the ends of the path
 const CAT_LENGTH = 0.7; // longest side of the cat, in world units
-const CAM_DISTANCE = 4.4; // camera distance from the scene centre; smaller is closer
+const CAM_DISTANCE = 5.2; // camera distance from the scene centre; smaller is closer
 
 const CLASS = { empty: 0, room: 1, cat: 2, glow: 3 };
 // Object ids inside the room class. Neighbouring objects with different ids get an outline.
