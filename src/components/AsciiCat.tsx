@@ -30,6 +30,7 @@ const EXTRA_BASE = RAMP.length + FILL.length;
 const idx = (ch: string) => EXTRA_BASE + EXTRA.indexOf(ch);
 
 const SPEED = 0.44; // world units per second along the path (matches the stride, so feet do not slide)
+const TURN_RATE = 2.2; // largest heading change in radians per second, so the cat turns smoothly at the ends of the path
 const CAT_LENGTH = 0.7; // longest side of the cat, in world units
 const CAM_DISTANCE = 4.4; // camera distance from the scene centre; smaller is closer
 
@@ -515,10 +516,10 @@ const AsciiCat = () => {
       // The fit (scale, facing, and floor offset) is baked into public/cat/scene.gltf.
       const model = catGltf.scene;
       cat.add(model);
-      walkX = desk.center.x + desk.halfX * 0.3;
+      walkX = desk.center.x + desk.halfX * 0.075;
       walkZ = desk.center.z + desk.halfZ * 0.8;
       cat.position.set(walkX, desk.top, walkZ);
-      pathA = desk.halfX * 0.45;
+      pathA = desk.halfX * 0.625;
       pathB = desk.halfZ * 0.15;
       model.traverse((child) => {
         const mesh = child as THREE.SkinnedMesh;
@@ -546,7 +547,7 @@ const AsciiCat = () => {
     put(geo(new THREE.PlaneGeometry(40, 9)), meshMat([0.09, 0.11, 0.2], CLASS.room, ID.wall), scene, [0, FLOOR_Y + 4.5, -2.6]);
 
     // ---- office model (public/3d-code.glb): scaled to fit the walking area and set on the floor
-    const OFFICE_FOOTPRINT = 4.3; // longest horizontal side, in world units
+    const OFFICE_FOOTPRINT = 4.8; // longest horizontal side, in world units
     const office = new THREE.Group();
     scene.add(office);
     let disposed = false;
@@ -663,6 +664,7 @@ const AsciiCat = () => {
     };
     window.addEventListener("click", onClick);
     let u = 0; // angle along the walking ellipse
+    let heading = NaN; // facing direction, eased toward the direction of travel
     let last = 0;
     function draw(t: number) {
       const dt = Math.min(0.05, Math.max(0, t - last));
@@ -677,7 +679,16 @@ const AsciiCat = () => {
         const tz = pathB * Math.cos(u);
         u += (SPEED * dt) / Math.hypot(tx, tz);
         cat.position.set(walkX + pathA * Math.cos(u), desk!.top, walkZ + pathB * Math.sin(u));
-        cat.rotation.y = Math.atan2(-pathB * Math.cos(u), -pathA * Math.sin(u));
+        const travel = Math.atan2(-pathB * Math.cos(u), -pathA * Math.sin(u));
+        if (Number.isNaN(heading)) {
+          heading = travel;
+        } else {
+          // turn the shortest way, but never faster than TURN_RATE
+          const diff = Math.atan2(Math.sin(travel - heading), Math.cos(travel - heading));
+          const step = THREE.MathUtils.clamp(diff, -TURN_RATE * dt, TURN_RATE * dt);
+          heading += step;
+        }
+        cat.rotation.y = heading;
       }
       mixer?.update(dt);
 
