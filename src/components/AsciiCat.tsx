@@ -423,6 +423,8 @@ const AsciiCat = () => {
     renderer.setClearColor(0x000000, 0);
     const canvas = renderer.domElement;
     canvas.className = "block w-full h-full";
+    // let touch drags reach the scene instead of scrolling the page
+    canvas.style.touchAction = "none";
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", "ASCII art of a cat walking around a laptop on a desk");
     host.appendChild(canvas);
@@ -651,7 +653,18 @@ const AsciiCat = () => {
       pointer.x = (e.clientX / width) * 2 - 1;
       pointer.y = (e.clientY / height) * 2 - 1;
     };
-    if (!reduceMotion) window.addEventListener("pointermove", onMove);
+    // a touch drag pans like a hovering mouse; when the finger lifts, the pan stops
+    const onTouchEnd = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return;
+      pointer.x = 0;
+      pointer.y = 0;
+    };
+    if (!reduceMotion) {
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerdown", onMove);
+      window.addEventListener("pointerup", onTouchEnd);
+      window.addEventListener("pointercancel", onTouchEnd);
+    }
 
 
     // ---- one frame
@@ -765,6 +778,9 @@ const AsciiCat = () => {
       disposed = true;
       cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerdown", onMove);
+      window.removeEventListener("pointerup", onTouchEnd);
+      window.removeEventListener("pointercancel", onTouchEnd);
       window.removeEventListener("click", onClick);
       window.removeEventListener("dblclick", onDblClick);
       clearTimeout(clickTimer);
