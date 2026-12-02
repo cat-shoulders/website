@@ -1,7 +1,7 @@
 const LINKS = [
   { label: "Me", hint: "sayjeyhi.com", url: "https://sayjeyhi.com/" },
   { label: "Talks", hint: "talks.catshoulder.dev", url: "https://talks.catshoulder.dev/" },
-  { label: "Github", hint: "github.com", url: "https://github.com/" },
+  { label: "Github", hint: "github.com", url: "https://github.com/sayjeyhi" },
   { label: "Email", hint: "hi@catshoulder.dev", url: "mailto:hi@catshoulder.dev" },
 ];
 
