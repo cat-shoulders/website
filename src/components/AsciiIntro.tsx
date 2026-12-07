@@ -114,10 +114,16 @@ const typedHtml = (segs: Segment[], n: number) => {
   return html;
 };
 
-type Layers = { root: HTMLDivElement; field: HTMLPreElement; term: HTMLPreElement };
+// The last values written to the DOM. Each frame is compared first, so unchanged frames skip the DOM writes.
+type Layers = {
+  root: HTMLDivElement;
+  field: HTMLPreElement;
+  term: HTMLPreElement;
+  cache: { field: string; term: string; size: string };
+};
 
 // Returns how many characters have been typed so far, so the caller can play a key sound.
-const draw = (t: number, { root, field, term }: Layers): number => {
+const draw = (t: number, { root, field, term, cache }: Layers): number => {
   const W = window.innerWidth;
   const H = window.innerHeight;
   const cols = W < NARROW ? COLS_NARROW : COLS;
@@ -159,7 +165,12 @@ const draw = (t: number, { root, field, term }: Layers): number => {
     }
     lines.push(line);
   }
-  field.textContent = lines.join("\n");
+  // while the ball is still (for example, while the scene loads), the frame does not change
+  const fieldText = lines.join("\n");
+  if (fieldText !== cache.field) {
+    field.textContent = fieldText;
+    cache.field = fieldText;
+  }
 
   // terminal: every row is filled in from the script; the cursor sits where the next character goes
   const blinkOn = t >= TYPE_AT && Math.floor((t - TYPE_AT) * 2) % 2 === 0;
@@ -187,15 +198,24 @@ const draw = (t: number, { root, field, term }: Layers): number => {
   if (cursorRow >= 0 && blinkOn) rowsHtml[cursorRow] += "|";
   // the content is fixed strings from COMMANDS, so innerHTML is safe here.
   // Empty rows hold a space, so the block keeps its height while the cursor blinks.
-  term.innerHTML = rowsHtml.map((html) => html || " ").join("\n");
+  const termText = rowsHtml.map((html) => html || " ").join("\n");
+  if (termText !== cache.term) {
+    term.innerHTML = termText;
+    cache.term = termText;
+  }
   term.style.opacity = String(1 - smooth((t - TERM_FADE_AT) / TERM_FADE_DUR));
-  const termSize = Math.min(22, Math.max(16, W / 60)); // 16 px on a phone, 22 px on a desktop
-  term.style.fontSize = `${termSize}px`;
-  term.style.lineHeight = `${termSize * 1.5}px`;
-  term.style.paddingLeft = `${W * 0.08}px`;
 
-  field.style.fontSize = fontSize;
-  field.style.lineHeight = `${ch}px`;
+  // font sizes depend only on the window size, so they are set once per resize
+  const size = `${W}x${H}`;
+  if (size !== cache.size) {
+    cache.size = size;
+    const termSize = Math.min(22, Math.max(16, W / 60)); // 16 px on a phone, 22 px on a desktop
+    term.style.fontSize = `${termSize}px`;
+    term.style.lineHeight = `${termSize * 1.5}px`;
+    term.style.paddingLeft = `${W * 0.08}px`;
+    field.style.fontSize = fontSize;
+    field.style.lineHeight = `${ch}px`;
+  }
   // the whole overlay fades, so the scene shows through the filled characters
   root.style.opacity = String(1 - smooth((t - FADE_OUT_AT) / FADE_OUT_DUR));
   return typed;
@@ -217,7 +237,7 @@ const AsciiIntro = ({ ready, onDone }: { ready: boolean; onDone: () => void }) =
     const term = termRef.current;
     const hint = hintRef.current;
     if (!root || !field || !term || !hint) return;
-    const layers = { root, field, term };
+    const layers: Layers = { root, field, term, cache: { field: "", term: "", size: "" } };
     // one key sound per typed character; each press is a copy, so presses can overlap
     const keySound = new Audio("/sounds/keyboard-type.mp3");
     keySound.preload = "auto";
