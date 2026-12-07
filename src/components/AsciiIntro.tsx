@@ -2,10 +2,11 @@ import { useEffect, useRef } from "react";
 
 /*
  * Intro shown before the scene. Timeline in seconds:
- *   0.40 - 1.80  "~/root: hello world!" types, with a blinking cursor
- *   2.20         Enter: the cursor moves to the next line
- *   2.50 - 3.97  a character ball falls from the top, bounces twice, and grows to fill the screen
- *   3.72 - 4.61  the fade to the scene starts while the ball grows
+ *   0.40 - 2.01  `~/root: echo "Hello World!"` types, then Enter (2.01)
+ *   2.01         "Hello World!" prints in white, without animation
+ *   2.26 - 4.05  `~/root: ./catshoulder --showoff` types, then Enter (4.05)
+ *   4.35 - 5.82  the ball falls, bounces twice, and grows to fill the screen
+ *   5.57 - 6.47  the fade to the scene starts while the ball grows
  */
 
 const COLS = 150; // character columns on a desktop (more columns make a smaller font)
@@ -18,17 +19,37 @@ const RIM = "o"; // outline of the ball
 const LIGHT = [-0.5, -0.6, 0.62]; // light from the top left, in front of the ball
 const LIGHT_LEN = Math.hypot(LIGHT[0], LIGHT[1], LIGHT[2]);
 
-// the prompt, split into colored parts like a shell prompt
-const SEGMENTS: [string, string][] = [
+// terminal script: each command is typed, then Enter, then an optional output line
+type Segment = [string, string]; // [text, colour class]
+const PROMPT: Segment[] = [
   ["~/root", "text-sky-300"],
   [":", "text-gray-500"],
-  [" hello world!", "text-green-300"],
 ];
-const LINE = SEGMENTS.map(([text]) => text).join("");
+const COMMANDS: { cmd: string; output?: string }[] = [
+  { cmd: ' echo "Hello World!"', output: "Hello World!" },
+  { cmd: " ./catshoulder --showoff" },
+];
 const TYPE_AT = 0.4;
-const CHAR_TIME = 0.07;
-const ENTER_AT = TYPE_AT + LINE.length * CHAR_TIME + 0.4;
-const DROP_START = ENTER_AT + 0.3; // the ball starts falling after the cursor reaches the next line
+const CHAR_TIME = 0.045;
+const ENTER_DELAY = 0.35; // pause after the last character, before Enter
+const PROMPT_DELAY = 0.25; // pause after Enter, before the next prompt types
+
+type Scheduled = { segs: Segment[]; len: number; output?: string; row: number; start: number; enter: number };
+const SCHEDULE: Scheduled[] = [];
+let at = TYPE_AT;
+let row = 0;
+for (const c of COMMANDS) {
+  const segs: Segment[] = [...PROMPT, [c.cmd, "text-green-300"]];
+  const len = segs.reduce((n, [text]) => n + text.length, 0);
+  const enter = at + len * CHAR_TIME + ENTER_DELAY;
+  SCHEDULE.push({ segs, len, output: c.output, row, start: at, enter });
+  row += c.output ? 3 : 1; // an output line is followed by a blank row, so the next prompt has space
+  at = enter + PROMPT_DELAY;
+}
+const TERM_ROWS = row + 1; // one more row for the cursor after the last command
+const LAST_ENTER = SCHEDULE[SCHEDULE.length - 1].enter;
+
+const DROP_START = LAST_ENTER + 0.3; // the ball starts falling after the last Enter
 
 // ball timings, relative to DROP_START
 const DROP_END = 0.3;
@@ -81,11 +102,11 @@ const squash = (b: number) => {
   return sq;
 };
 
-// the first n characters of the prompt, each segment in its own color
-const typedHtml = (n: number) => {
+// the first n characters of a prompt line, each segment in its own colour
+const typedHtml = (segs: Segment[], n: number) => {
   let html = "";
   let offset = 0;
-  for (const [text, cls] of SEGMENTS) {
+  for (const [text, cls] of segs) {
     const part = text.slice(0, Math.max(0, n - offset));
     if (part) html += `<span class="${cls}">${part}</span>`;
     offset += text.length;
@@ -95,7 +116,8 @@ const typedHtml = (n: number) => {
 
 type Layers = { root: HTMLDivElement; field: HTMLPreElement; term: HTMLPreElement };
 
-const draw = (t: number, { root, field, term }: Layers) => {
+// Returns how many characters have been typed so far, so the caller can play a key sound.
+const draw = (t: number, { root, field, term }: Layers): number => {
   const W = window.innerWidth;
   const H = window.innerHeight;
   const cols = W < NARROW ? COLS_NARROW : COLS;
@@ -139,15 +161,33 @@ const draw = (t: number, { root, field, term }: Layers) => {
   }
   field.textContent = lines.join("\n");
 
-  // terminal: typed prompt line, then the cursor moves to the next line on Enter.
-  // The prompt has its own size, so it stays readable on small screens.
-  const typed = Math.min(LINE.length, Math.max(0, Math.floor((t - TYPE_AT) / CHAR_TIME)));
-  const entered = t >= ENTER_AT;
+  // terminal: every row is filled in from the script; the cursor sits where the next character goes
   const blinkOn = t >= TYPE_AT && Math.floor((t - TYPE_AT) * 2) % 2 === 0;
-  // the content is fixed strings from SEGMENTS, so innerHTML is safe here
-  // both lines always exist (a space when the cursor is hidden), so the text does not jump when the cursor blinks
-  const cursor = (show: boolean) => (show && blinkOn ? "|" : " ");
-  term.innerHTML = [typedHtml(typed) + cursor(!entered), cursor(entered)].join("\n");
+  const rowsHtml: string[] = Array.from({ length: TERM_ROWS }, () => "");
+  let cursorRow = TERM_ROWS - 1; // after the last Enter, the cursor sits on the last row
+  if (t < TYPE_AT) {
+    cursorRow = -1;
+  } else {
+    for (const s of SCHEDULE) {
+      if (t < s.start || t < s.enter) {
+        cursorRow = s.row; // waiting to type this prompt, or typing it
+        break;
+      }
+    }
+  }
+  let typed = 0;
+  for (const s of SCHEDULE) {
+    if (t >= s.start) {
+      const n = Math.floor((t - s.start) / CHAR_TIME);
+      rowsHtml[s.row] = typedHtml(s.segs, n);
+      typed += Math.min(n, s.len);
+    }
+    if (s.output && t >= s.enter) rowsHtml[s.row + 1] = `<span class="text-white">${s.output}</span>`;
+  }
+  if (cursorRow >= 0 && blinkOn) rowsHtml[cursorRow] += "|";
+  // the content is fixed strings from COMMANDS, so innerHTML is safe here.
+  // Empty rows hold a space, so the block keeps its height while the cursor blinks.
+  term.innerHTML = rowsHtml.map((html) => html || " ").join("\n");
   term.style.opacity = String(1 - smooth((t - TERM_FADE_AT) / TERM_FADE_DUR));
   const termSize = Math.min(22, Math.max(16, W / 60)); // 16 px on a phone, 22 px on a desktop
   term.style.fontSize = `${termSize}px`;
@@ -158,12 +198,14 @@ const draw = (t: number, { root, field, term }: Layers) => {
   field.style.lineHeight = `${ch}px`;
   // the whole overlay fades, so the scene shows through the filled characters
   root.style.opacity = String(1 - smooth((t - FADE_OUT_AT) / FADE_OUT_DUR));
+  return typed;
 };
 
 const AsciiIntro = ({ ready, onDone }: { ready: boolean; onDone: () => void }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLPreElement>(null);
   const termRef = useRef<HTMLPreElement>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
   const readyRef = useRef(ready);
   useEffect(() => {
     readyRef.current = ready;
@@ -173,8 +215,40 @@ const AsciiIntro = ({ ready, onDone }: { ready: boolean; onDone: () => void }) =
     const root = rootRef.current;
     const field = fieldRef.current;
     const term = termRef.current;
-    if (!root || !field || !term) return;
+    const hint = hintRef.current;
+    if (!root || !field || !term || !hint) return;
     const layers = { root, field, term };
+    // one key sound per typed character; each press is a copy, so presses can overlap
+    const keySound = new Audio("/sounds/keyboard-type.mp3");
+    keySound.preload = "auto";
+    const pressKey = () => {
+      const press = keySound.cloneNode() as HTMLAudioElement;
+      press.volume = 0.6;
+      // browsers block audio until the user has interacted with the page, so a rejected play is ignored
+      press.play().catch(() => {});
+    };
+    // a click or key press counts as the user gesture that lets the browser play sound
+    let unlocked = false;
+    const unlock = () => {
+      unlocked = true;
+    };
+    // the hint follows the mouse pointer until the first click, and it is shown only while typing
+    let pointerSeen = false;
+    const onPointer = (e: PointerEvent) => {
+      pointerSeen = true;
+      hint.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 14}px)`;
+    };
+    window.addEventListener("pointermove", onPointer);
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    // the soundtrack plays once, when the ball starts to fall after the last Enter
+    let musicStarted = false;
+    const playMusic = () => {
+      const music = new Audio("/sounds/magic-twinkle.mp3");
+      music.volume = 0.7;
+      music.play().catch(() => {});
+    };
+    let lastTyped = 0;
     let clock = 0; // intro time in seconds; it stops on the full screen until the scene is ready
     let waited = 0;
     let last = performance.now();
@@ -190,11 +264,24 @@ const AsciiIntro = ({ ready, onDone }: { ready: boolean; onDone: () => void }) =
         onDone();
         return;
       }
-      draw(clock, layers);
+      const typed = draw(clock, layers);
+      if (typed > lastTyped) pressKey();
+      lastTyped = typed;
+      const typing = clock >= TYPE_AT && clock < LAST_ENTER;
+      hint.style.opacity = !unlocked && pointerSeen && typing ? "1" : "0";
+      if (!musicStarted && clock >= DROP_START + 0.2) {
+        musicStarted = true;
+        playMusic();
+      }
       raf = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", onPointer);
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
   }, [onDone]);
 
   const layer = "absolute inset-0 m-0 overflow-hidden font-mono";
@@ -206,6 +293,13 @@ const AsciiIntro = ({ ready, onDone }: { ready: boolean; onDone: () => void }) =
         className="absolute left-0 right-0 top-1/2 m-0 -translate-y-1/2 overflow-hidden font-mono text-green-300"
         style={{ textShadow: "0 0 8px rgba(134, 239, 172, 0.55)" }}
       />
+      <div
+        ref={hintRef}
+        aria-hidden
+        className="pointer-events-none absolute left-0 top-0 font-mono text-sm text-amber-300 opacity-0"
+      >
+        Click!
+      </div>
     </div>
   );
 };
