@@ -145,7 +145,9 @@ const draw = (t: number, { root, field, term }: Layers) => {
   const entered = t >= ENTER_AT;
   const blinkOn = t >= TYPE_AT && Math.floor((t - TYPE_AT) * 2) % 2 === 0;
   // the content is fixed strings from SEGMENTS, so innerHTML is safe here
-  term.innerHTML = [typedHtml(typed) + (!entered && blinkOn ? "|" : ""), entered && blinkOn ? "|" : ""].join("\n");
+  // both lines always exist (a space when the cursor is hidden), so the text does not jump when the cursor blinks
+  const cursor = (show: boolean) => (show && blinkOn ? "|" : " ");
+  term.innerHTML = [typedHtml(typed) + cursor(!entered), cursor(entered)].join("\n");
   term.style.opacity = String(1 - smooth((t - TERM_FADE_AT) / TERM_FADE_DUR));
   const termSize = Math.min(22, Math.max(16, W / 60)); // 16 px on a phone, 22 px on a desktop
   term.style.fontSize = `${termSize}px`;
