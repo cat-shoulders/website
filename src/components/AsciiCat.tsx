@@ -379,7 +379,7 @@ const DOUBLE_CLICK_MS = 160; // a single click waits this long, so a double clic
 
 // ---------------------------------------------------------------- component
 
-const AsciiCat = () => {
+const AsciiCat = ({ onReady }: { onReady?: () => void }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
@@ -553,6 +553,8 @@ const AsciiCat = () => {
     const office = new THREE.Group();
     scene.add(office);
     let disposed = false;
+    let officeLoaded = false;
+    let readySent = false;
     const officeLoader = new GLTFLoader();
     const draco = new DRACOLoader();
     draco.setDecoderPath("https://www.gstatic.com/draco/v1/decoders/");
@@ -575,6 +577,7 @@ const AsciiCat = () => {
         geo(mesh.geometry);
       });
       office.add(model);
+      officeLoaded = true;
       const table = model.getObjectByName("Table");
       if (table) {
         const b = new THREE.Box3().setFromObject(table);
@@ -758,6 +761,11 @@ const AsciiCat = () => {
       quad.material = asciiMat;
       renderer.setRenderTarget(null);
       renderer.render(quadScene, quadCamera);
+      // the first frame with the office and the cat on the desk: the intro may fade out now
+      if (!readySent && officeLoaded && cat.visible) {
+        readySent = true;
+        onReady?.();
+      }
     }
 
 
@@ -791,7 +799,7 @@ const AsciiCat = () => {
       renderer.dispose();
       host.removeChild(canvas);
     };
-  }, [vp]);
+  }, [vp, onReady]);
 
   return (
     <>
